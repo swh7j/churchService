@@ -241,13 +241,15 @@ export default function WorshipPpt({ b, fixed }) {
       inserts[key] = await loadPics(t);
     }
     // 배경 그림을 올려 두었으면 서식의 배경을 그 그림으로 바꿈
-    let background = null;
-    if (info?.background_at) {
-      const res = await fetch(withChurch('/api/worship-ppt/background'));
+    const getImage = async (slot) => {
+      const res = await fetch(withChurch(`/api/worship-ppt/${slot}`));
       if (!res.ok) throw new Error('배경 그림을 받지 못했습니다. 다시 눌러 주세요.');
-      background = { data: new Uint8Array(await res.arrayBuffer()) };
-    }
-    return fillTemplate(buf, values, inserts, background);
+      return { data: new Uint8Array(await res.arrayBuffer()) };
+    };
+    const background = info?.background_at ? await getImage('background') : null;
+    // 표지(첫 장)만 다른 그림
+    const cover = info?.cover_at ? await getImage('cover') : null;
+    return fillTemplate(buf, values, inserts, background, cover);
   };
 
   const make = async () => {
@@ -279,8 +281,8 @@ export default function WorshipPpt({ b, fixed }) {
     }
   };
 
-  /** 배경 그림 올리기: 긴 변 2000px 이하 JPEG 로 줄여서 보냄 */
-  const uploadBg = async (e) => {
+  /** 배경 그림 올리기 (slot: background 2장부터 / cover 첫 장): 긴 변 2000px 이하 JPEG 로 줄여서 보냄 */
+  const uploadBg = (slot) => async (e) => {
     const f = e.target.files[0];
     e.target.value = '';
     if (!f) return;
@@ -288,7 +290,7 @@ export default function WorshipPpt({ b, fixed }) {
     try {
       const url = await shrinkImage(f, 2000, 0.88);
       const body = dataUrlBytes(url);
-      const res = await fetch(withChurch('/api/worship-ppt/background'), { method: 'PUT', headers: { 'Content-Type': 'application/octet-stream' }, body });
+      const res = await fetch(withChurch(`/api/worship-ppt/${slot}`), { method: 'PUT', headers: { 'Content-Type': 'application/octet-stream' }, body });
       if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || '배경 그림을 올리지 못했습니다.');
       setInfo(await res.json());
     } catch (x) {
@@ -297,10 +299,10 @@ export default function WorshipPpt({ b, fixed }) {
       setBusy('');
     }
   };
-  const removeBg = async () => {
-    if (!window.confirm('올린 배경 그림을 빼고 서식에 들어 있는 원래 배경으로 만들까요?')) return;
+  const removeBg = (slot) => async () => {
+    if (!window.confirm(slot === 'cover' ? '올린 표지 그림을 빼고 서식에 들어 있는 원래 표지로 만들까요?' : '올린 배경 그림을 빼고 서식에 들어 있는 원래 배경으로 만들까요?')) return;
     try {
-      setInfo(await api.del('/worship-ppt/background'));
+      setInfo(await api.del(`/worship-ppt/${slot}`));
     } catch (x) {
       alert(x.message);
     }
@@ -332,19 +334,27 @@ export default function WorshipPpt({ b, fixed }) {
       {info?.name && (
         <div className="wppt-bg">
           <strong>배경 그림</strong>
-          {info.background_at ? (
-            <img src={withChurch(`/api/worship-ppt/background?v=${encodeURIComponent(info.background_at)}`)} alt="배경 그림" />
-          ) : (
-            <span className="muted small">서식에 들어 있는 배경 그대로</span>
-          )}
-          <div className="row-actions">
-            <label className="btn sm">
-              <input type="file" accept="image/*" hidden onChange={uploadBg} disabled={!!busy} />
-              {info.background_at ? '배경 바꾸기' : '배경 그림 올리기'}
-            </label>
-            {info.background_at && <button type="button" className="btn sm" onClick={removeBg} disabled={!!busy}>원래 배경으로</button>}
-          </div>
-          <p className="muted small">표지를 뺀 화면들의 배경(화면 전체에 깔린 그림)을 이 그림으로 바꿔 만듭니다. 글자가 검은색이라 밝고 연한 그림이 좋습니다. 화면 비율에 맞게 가운데를 잘라 씁니다.</p>
+          {[
+            { slot: 'cover', at: info.cover_at, label: '첫 장 (표지)', keep: '서식 표지 그대로' },
+            { slot: 'background', at: info.background_at, label: '2장부터 끝까지', keep: '서식 배경 그대로' },
+          ].map((s) => (
+            <div key={s.slot} className="wppt-bg-row">
+              <span className="wppt-bg-label">{s.label}</span>
+              {s.at ? (
+                <img src={withChurch(`/api/worship-ppt/${s.slot}?v=${encodeURIComponent(s.at)}`)} alt={`${s.label} 배경 그림`} />
+              ) : (
+                <span className="muted small">{s.keep}</span>
+              )}
+              <div className="row-actions">
+                <label className="btn sm">
+                  <input type="file" accept="image/*" hidden onChange={uploadBg(s.slot)} disabled={!!busy} />
+                  {s.at ? '바꾸기' : '그림 올리기'}
+                </label>
+                {s.at && <button type="button" className="btn sm" onClick={removeBg(s.slot)} disabled={!!busy}>원래대로</button>}
+              </div>
+            </div>
+          ))}
+          <p className="muted small">첫 장은 표지의 큰 사진만, 2장부터는 화면 전체에 깔린 배경을 올린 그림으로 바꿔 만듭니다. 2장부터는 글자가 검은색이라 밝고 연한 그림이 좋습니다. 화면 비율에 맞게 가운데를 잘라 씁니다.</p>
         </div>
       )}
       {err && <p className="warn">{err}</p>}

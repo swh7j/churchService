@@ -69,6 +69,8 @@ public class WorshipPptController {
 		Map<String, Object> m = r.isEmpty() ? new java.util.LinkedHashMap<>() : new java.util.LinkedHashMap<>(r.get(0));
 		List<String> bg = jdbc.queryForList("SELECT updated_at FROM worship_ppt_bg WHERE id = 1", String.class);
 		if (!bg.isEmpty()) m.put("background_at", bg.get(0));
+		List<String> cover = jdbc.queryForList("SELECT updated_at FROM worship_ppt_cover WHERE id = 1", String.class);
+		if (!cover.isEmpty()) m.put("cover_at", cover.get(0));
 		return m;
 	}
 
@@ -111,7 +113,17 @@ public class WorshipPptController {
 	/** 배경 그림 (올리지 않았으면 404) */
 	@GetMapping("/background")
 	public ResponseEntity<byte[]> background() {
-		List<byte[]> r = jdbc.queryForList("SELECT file FROM worship_ppt_bg WHERE id = 1", byte[].class);
+		return image("worship_ppt_bg");
+	}
+
+	/** 표지(첫 장) 배경 그림 (올리지 않았으면 404) */
+	@GetMapping("/cover")
+	public ResponseEntity<byte[]> cover() {
+		return image("worship_ppt_cover");
+	}
+
+	private ResponseEntity<byte[]> image(String table) {
+		List<byte[]> r = jdbc.queryForList("SELECT file FROM " + table + " WHERE id = 1", byte[].class);
 		if (r.isEmpty()) throw ApiException.notFound("올린 배경 그림이 없습니다.");
 		byte[] f = r.get(0);
 		MediaType type = f.length > 3 && (f[0] & 0xff) == 0x89 && f[1] == 'P' ? MediaType.IMAGE_PNG : MediaType.IMAGE_JPEG;
@@ -121,11 +133,21 @@ public class WorshipPptController {
 	/** 배경 그림 바꾸기: 그림 파일(jpg·png) 내용을 그대로 body 로 받음 */
 	@PutMapping(value = "/background", consumes = MediaType.APPLICATION_OCTET_STREAM_VALUE)
 	public Map<String, Object> uploadBackground(@RequestBody byte[] file) {
+		return saveImage("worship_ppt_bg", "예배 PPT 배경 변경", file);
+	}
+
+	/** 표지(첫 장) 배경 그림 바꾸기: 첫 장만 다른 그림으로 */
+	@PutMapping(value = "/cover", consumes = MediaType.APPLICATION_OCTET_STREAM_VALUE)
+	public Map<String, Object> uploadCover(@RequestBody byte[] file) {
+		return saveImage("worship_ppt_cover", "예배 PPT 표지 배경 변경", file);
+	}
+
+	private Map<String, Object> saveImage(String table, String action, byte[] file) {
 		if (file.length > MAX_BG_BYTES) throw ApiException.bad("그림 파일이 너무 큽니다.");
 		Uploads.requireImage(file, Set.of(Uploads.JPEG, Uploads.PNG), "jpg 나 png 그림을 올려 주세요.");
-		jdbc.update("INSERT INTO worship_ppt_bg (id, file, updated_at) VALUES (1, ?, datetime('now','localtime')) "
+		jdbc.update("INSERT INTO " + table + " (id, file, updated_at) VALUES (1, ?, datetime('now','localtime')) "
 				+ "ON CONFLICT(id) DO UPDATE SET file = excluded.file, updated_at = excluded.updated_at", file);
-		audit.log("예배 PPT 배경 변경", "worship_ppt_bg", 1L, Api.map("size", file.length));
+		audit.log(action, table, 1L, Api.map("size", file.length));
 		return info();
 	}
 
@@ -141,6 +163,13 @@ public class WorshipPptController {
 	@DeleteMapping("/background")
 	public Map<String, Object> deleteBackground() {
 		if (jdbc.update("DELETE FROM worship_ppt_bg WHERE id = 1") > 0) audit.log("예배 PPT 배경 삭제", "worship_ppt_bg", 1L, Map.of());
+		return info();
+	}
+
+	/** 표지 배경 빼기 (서식에 들어 있는 원래 표지로) */
+	@DeleteMapping("/cover")
+	public Map<String, Object> deleteCover() {
+		if (jdbc.update("DELETE FROM worship_ppt_cover WHERE id = 1") > 0) audit.log("예배 PPT 표지 배경 삭제", "worship_ppt_cover", 1L, Map.of());
 		return info();
 	}
 }

@@ -229,6 +229,13 @@ CREATE TABLE IF NOT EXISTS worship_ppt_bg (
   updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
 );
 
+-- 예배 PPT 표지(첫 장) 배경 그림: 첫 장만 다른 그림으로 (없으면 서식 표지 그대로)
+CREATE TABLE IF NOT EXISTS worship_ppt_cover (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  file BLOB NOT NULL,
+  updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+
 -- (더 이상 안 씀) 예전 교회별 찬송가 보관함. 지금은 공용 찬송가 보관함(SongLibrary, data/library)을 씀.
 -- 운영 DB 에서는 비워 두었고, 표만 남겨 둠 (지우려면 DB 변경이 따로 필요)
 CREATE TABLE IF NOT EXISTS ppt_inserts (

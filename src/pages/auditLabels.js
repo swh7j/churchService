@@ -5,7 +5,7 @@ export const TARGET = {
   services: '예배 종류', small_groups: '소모임', group_transactions: '소모임 장부', news: '교회 소식', bulletins: '주보',
   events: '행사', attendance: '출석', users: '사용자', backups: '백업', settings: '설정', auth: '로그인',
   prayer_requests: '기도제목', prayers: '기도제목', albums: '앨범', budgets: '예산', sheets: '악보',
-  support_requests: '요청·제보', worship_ppt: '예배 PPT', worship_ppt_bg: '예배 PPT 배경',
+  support_requests: '요청·제보', worship_ppt: '예배 PPT', worship_ppt_bg: '예배 PPT 배경', worship_ppt_cover: '예배 PPT 표지 배경',
 };
 
 export const targetLabel = (t) => TARGET[t] || t;

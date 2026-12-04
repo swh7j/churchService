@@ -28,6 +28,24 @@ class WorshipPptBackgroundTest extends IntegrationTest {
 	}
 
 	@Test
+	@DisplayName("표지(첫 장) 배경은 나머지 배경과 따로 올리고 뺌")
+	void cover() {
+		Client a = admin();
+		a.delete("/api/worship-ppt/cover").ok();
+		a.delete("/api/worship-ppt/background").ok();
+		assertThat(a.get("/api/worship-ppt/cover").status()).isEqualTo(404);
+
+		assertThat(a.putRaw("/api/worship-ppt/cover", OCTET, JPG).ok().json().path("cover_at").asString()).isNotBlank();
+		assertThat(a.get("/api/worship-ppt").ok().json().has("background_at")).isFalse();
+		assertThat(a.get("/api/worship-ppt/cover").ok().header("Content-Type")).startsWith("image/jpeg");
+
+		assertThat(a.delete("/api/worship-ppt/cover").ok().json().has("cover_at")).isFalse();
+		assertThat(a.get("/api/worship-ppt/cover").status()).isEqualTo(404);
+		assertThat(a.putRaw("/api/worship-ppt/cover", OCTET, "hello".getBytes()).status()).isEqualTo(400);
+		assertThat(client().putRaw("/api/worship-ppt/cover", OCTET, JPG).status()).isEqualTo(401);
+	}
+
+	@Test
 	@DisplayName("그림이 아닌 파일은 거절, 로그인 안 하면 401")
 	void rejects() {
 		Client a = admin();

@@ -275,11 +275,13 @@ function widenBox(p, W) {
  * values: { '영광송': '62장', '영광송 제목': '고요히 머리숙여', ... , 교회소식: '1. …\n2. …' }
  * inserts: { '영광송': [{ data: Uint8Array, ext: 'png' }, …] } → {영광송} 이 있는 화면 바로 뒤에 그림 화면으로 넣음
  * background: { data: Uint8Array } → 서식의 배경 그림을 이 그림으로 바꿈 (없으면 서식 그대로)
+ * cover: { data: Uint8Array } → 첫 장(표지)의 큰 사진만 이 그림으로 바꿈 (없으면 서식 표지 그대로)
  */
-export async function fillTemplate(buf, values, inserts = {}, background = null) {
+export async function fillTemplate(buf, values, inserts = {}, background = null, cover = null) {
   const zip = await loadZip(buf);
   const paths = await slidePaths(zip);
   if (background) await replaceBackground(zip, paths, background);
+  if (cover && paths.length) await replaceCover(zip, paths[0], cover);
   const newsPages = chunkNews(splitNews(values[NEWS_KEY]));
   const fill = (k) => (Object.prototype.hasOwnProperty.call(values, k) ? String(values[k] ?? '') : '');
   const extra = []; // [원래 슬라이드 경로, 새 슬라이드 경로]
@@ -392,6 +394,63 @@ async function replaceBackground(zip, paths, background) {
     const xml = await f.async('string');
     if (xml.includes(from)) zip.file(relsOf(path), xml.split(from).join('Target="../media/worship-bg.jpeg"'));
   }
+}
+
+/**
+ * 표지(첫 장) 배경 바꾸기.
+ * 첫 장에서 가장 큰 그림(화면의 40% 이상)을 새 그림으로 바꿈 — 그 그림 자리 비율에 맞게 가운데를 잘라 씀.
+ * 그런 그림이 없으면 화면 전체 크기 그림을 맨 뒤에 깔아 줌.
+ * 첫 장의 연결만 새로 만들므로 같은 그림을 쓰는 다른 화면은 그대로.
+ */
+export async function replaceCover(zip, path, cover) {
+  const pres = await zip.file('ppt/presentation.xml').async('string');
+  const W = Number(pres.match(/<p:sldSz[^>]*\bcx="(\d+)"/)?.[1] || 9144000);
+  const H = Number(pres.match(/<p:sldSz[^>]*\bcy="(\d+)"/)?.[1] || 6858000);
+  const doc = parse(await zip.file(path).async('string'));
+  let best = null;
+  for (const pic of els(doc, P, 'pic')) {
+    const ext = els(pic, A, 'ext').find((e) => e.hasAttribute('cx'));
+    const blip = els(pic, A, 'blip')[0];
+    if (!ext || !blip) continue;
+    const area = Number(ext.getAttribute('cx')) * Number(ext.getAttribute('cy'));
+    if (!best || area > best.area) best = { pic, ext, blip, area };
+  }
+  const big = best && best.area >= W * H * 0.4 ? best : null;
+  const ratio = big ? Number(big.ext.getAttribute('cx')) / Number(big.ext.getAttribute('cy')) : W / H;
+  zip.file('ppt/media/worship-cover.jpeg', await cropTo(cover.data, ratio));
+  await ensureDefault(zip, 'jpeg', 'image/jpeg');
+
+  // 첫 장 연결 정보에 새 그림 연결 추가
+  const relsPath = relsOf(path);
+  const relsFile = zip.file(relsPath);
+  const rels = relsFile ? parse(await relsFile.async('string')) : parse(`<Relationships xmlns="${PKG}"/>`);
+  const used = els(rels, PKG, 'Relationship').map((r) => Number(r.getAttribute('Id').replace(/\D/g, '')) || 0);
+  const rid = 'rId' + (Math.max(0, ...used) + 1);
+  const rel = rels.createElementNS(PKG, 'Relationship');
+  rel.setAttribute('Id', rid);
+  rel.setAttribute('Type', IMAGE_TYPE);
+  rel.setAttribute('Target', '../media/worship-cover.jpeg');
+  rels.documentElement.appendChild(rel);
+  zip.file(relsPath, serialize(rels));
+
+  if (big) {
+    big.blip.setAttributeNS(R, 'r:embed', rid);
+    // 원래 그림에 걸린 자르기·색 효과는 새 그림에 맞지 않으므로 뺌
+    [...big.blip.childNodes].filter((n) => n.nodeType === 1).forEach((n) => n.remove());
+    const fill = big.blip.parentNode;
+    els(fill, A, 'srcRect').forEach((n) => n.remove());
+  } else {
+    const tree = els(doc, P, 'spTree')[0];
+    const ids = els(doc, P, 'cNvPr').map((c) => Number(c.getAttribute('id')) || 0);
+    const pic = parse(
+      `<p:pic xmlns:a="${A}" xmlns:r="${R}" xmlns:p="${P}"><p:nvPicPr><p:cNvPr id="${Math.max(1, ...ids) + 1}" name="표지 배경"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>` +
+        `<p:blipFill><a:blip r:embed="${rid}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>` +
+        `<p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${W}" cy="${H}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>`,
+    ).documentElement;
+    const grp = els(tree, P, 'grpSpPr')[0];
+    tree.insertBefore(doc.importNode(pic, true), grp ? grp.nextSibling : tree.firstChild);
+  }
+  zip.file(path, serialize(doc));
 }
 
 /** 그림을 ratio(가로/세로) 비율로 가운데를 잘라 JPEG 로 (긴 변 최대 1920) */
