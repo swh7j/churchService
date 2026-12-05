@@ -46,6 +46,18 @@ class WorshipPptBackgroundTest extends IntegrationTest {
 	}
 
 	@Test
+	@DisplayName("다음 주에도 쓸 칸: 저장하고 다시 읽기, 이상한 값 거절, 로그인 안 하면 401")
+	void keep() {
+		Client a = admin();
+		String v = "{\"영광송\":\"62장\",\"교회소식\":\"1. 성탄 축하 예배\"}";
+		a.put("/api/worship-ppt/keep", java.util.Map.of("keep", v)).ok();
+		assertThat(a.get("/api/worship-ppt/keep").ok().json().path("keep").asString()).isEqualTo(v);
+		assertThat(a.put("/api/worship-ppt/keep", java.util.Map.of("keep", "nope")).status()).isEqualTo(400);
+		assertThat(client().get("/api/worship-ppt/keep").status()).isEqualTo(401);
+		a.put("/api/worship-ppt/keep", java.util.Map.of("keep", "{}")).ok();
+	}
+
+	@Test
 	@DisplayName("그림이 아닌 파일은 거절, 로그인 안 하면 401")
 	void rejects() {
 		Client a = admin();

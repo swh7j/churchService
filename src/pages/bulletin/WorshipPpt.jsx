@@ -11,6 +11,8 @@ const norm = (s) => String(s || '').replace(/\s/g, '');
 // 찬송 칸: '62장', '찬송가 62장', '62장 고요히 머리숙여'
 const HYMN = /^(?:찬송가?\s*)?(\d+)\s*장\s*(.*)$/;
 const NOT_SONG = ['날짜', '설교제목', '설교자', '본문', '예배명', NEWS_KEY];
+// '다음 주에도 쓰기' 체크를 둘 칸 (주마다 반복하는 일이 많은 내용)
+const KEEPABLE = ['영광송', NEWS_KEY];
 
 /**
  * 경배와 찬양 찾기표: 열쇠 → 곡. '그사랑(아버지사랑내가노래해)' 은 전체·괄호 앞·괄호 안 어느 것으로 적어도 찾음
@@ -124,6 +126,7 @@ export default function WorshipPpt({ b, fixed }) {
   const [common, setCommon] = useState(null); // 전체 관리자가 올린 공통 양식
   const [libRows, setLibRows] = useState([]); // 공용 찬송가 보관함 목록
   const [skip, setSkip] = useState({}); // 이번에 넣지 않을 자리 표시
+  const [keep, setKeep] = useState(null); // 다음 주에도 쓸 칸 { 영광송: '62장', '영광송 제목': '…', 교회소식: '…' } (불러오기 전 null)
   const picCache = useRef({}); // 받아 둔 악보 그림 ('hymn:62|저장시각' → 그림들), 다시 만들 때 또 받지 않음
 
   const lib = useMemo(() => Object.fromEntries(libRows.map((r) => [libKey(r), r])), [libRows]);
@@ -188,16 +191,37 @@ export default function WorshipPpt({ b, fixed }) {
     api.get('/worship-ppt/common').then(setCommon).catch(() => {});
     loadLib();
     api.get('/worship-ppt/hymns').then((r) => setHymns(JSON.parse(r.hymns || '{}'))).catch(() => {});
+    api
+      .get('/worship-ppt/keep')
+      .then((r) => setKeep(JSON.parse(r.keep || '{}')))
+      .catch(() => setKeep({}));
     reloadTemplate();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 화면이 열릴 때 한 번만 불러옴
   }, []);
 
   // 서식이나 찬송 제목 모음이 바뀌면 주보에서 다시 채움 (직접 고친 칸은 유지)
+  // '다음 주에도 쓰기'로 고정해 둔 칸은 주보 대신 고정한 내용으로 채움
+  const keepReady = keep !== null;
   useEffect(() => {
+    if (!keepReady) return; // 고정 내용을 불러온 뒤에 채움
     const rows = parseLayout(b.layout).main.sections.flatMap((s) => s.rows);
+    const kept = (k) => (Object.prototype.hasOwnProperty.call(keep, k) ? keep[k] : undefined);
     // 찬송 제목 칸은 보관함 목록이 늦게 와도 채워지도록 비어 있으면 다시 찾음
-    setValues((v) => Object.fromEntries(keys.map((k) => [k, (/제목$/.test(k) ? v[k] || null : v[k]) ?? lookup(k, b, rows, titles, fixed || {})])));
-  }, [keys, titles, b, fixed]);
+    setValues((v) => Object.fromEntries(keys.map((k) => [k, (/제목$/.test(k) ? v[k] || null : v[k]) ?? kept(k) ?? lookup(k, b, rows, titles, fixed || {})])));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 고정 내용은 처음 불러올 때만 반영 (체크를 바꿀 때마다 칸을 다시 채우지 않음)
+  }, [keys, titles, b, fixed, keepReady]);
+
+  /** 고정할 칸 → 함께 저장할 칸들 (영광송은 '영광송 제목'도 같이) */
+  const keepGroup = (k) => [k, `${k} 제목`].filter((x) => keys.includes(x));
+  const saveKeep = async (next) => {
+    setKeep(next);
+    await api.put('/worship-ppt/keep', { keep: JSON.stringify(next) }).catch(() => alert('다음 주에도 쓸 내용을 저장하지 못했습니다. 다시 눌러 주세요.'));
+  };
+  const toggleKeep = (k, on) => {
+    const next = { ...keep };
+    keepGroup(k).forEach((x) => (on ? (next[x] = values[x] ?? '') : delete next[x]));
+    saveKeep(next);
+  };
 
   const upload = async (e) => {
     const f = e.target.files[0];
@@ -233,6 +257,11 @@ export default function WorshipPpt({ b, fixed }) {
     });
     if (JSON.stringify(next) !== JSON.stringify(hymns)) {
       await api.put('/worship-ppt/hymns', { hymns: JSON.stringify(next) }).catch(() => {});
+    }
+    // 고정한 칸은 이번에 고친 내용으로 다시 저장 (다음 주에 이 내용이 나옴)
+    if (keep) {
+      const nextKeep = Object.fromEntries(Object.keys(keep).map((k) => [k, keys.includes(k) ? (values[k] ?? '') : keep[k]]));
+      if (JSON.stringify(nextKeep) !== JSON.stringify(keep)) await saveKeep(nextKeep);
     }
     // 공용 보관함의 악보·교독문·찬양 그림을 받아 해당 화면 뒤에 넣음
     const inserts = {};
@@ -371,7 +400,15 @@ export default function WorshipPpt({ b, fixed }) {
           <div className="form-grid">
             {keys.map((k) => (
               <div key={k} className={'field' + (k === NEWS_KEY ? ' full' : '') + (empty.includes(k) ? ' wppt-empty' : '')}>
-                <label>{`{${k}}`}{empty.includes(k) && <span className="wppt-empty-tag"> 비어 있음</span>}</label>
+                <div className="wppt-field-head">
+                  <label>{`{${k}}`}{empty.includes(k) && <span className="wppt-empty-tag"> 비어 있음</span>}</label>
+                  {KEEPABLE.includes(k) && keep && (
+                    <label className="wppt-keep" title="체크하면 다음 주 PPT에도 이 내용이 그대로 들어갑니다">
+                      <input type="checkbox" checked={Object.prototype.hasOwnProperty.call(keep, k)} onChange={(e) => toggleKeep(k, e.target.checked)} disabled={!!busy} />
+                      다음 주에도 쓰기
+                    </label>
+                  )}
+                </div>
                 {k === NEWS_KEY ? (
                   <textarea rows={6} value={values[k] ?? ''} onChange={(e) => set(k, e.target.value)} />
                 ) : (

@@ -38,6 +38,7 @@ public class WorshipPptController {
 	private static final MediaType PPTX = MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.presentationml.presentation");
 	private static final int MAX_BYTES = 40_000_000;
 	private static final String HYMNS = "hymn_titles";
+	private static final String KEEP = "ppt_keep";
 	private static final int MAX_BG_BYTES = 8_000_000;
 
 	private final JdbcTemplate jdbc;
@@ -107,6 +108,21 @@ public class WorshipPptController {
 		String s = Api.str(body.get("hymns"));
 		if (!s.startsWith("{") || s.length() > 200_000) throw ApiException.bad("찬송 제목을 저장하지 못했습니다.");
 		jdbc.update("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", HYMNS, s);
+		return Map.of("ok", true);
+	}
+
+	/** 다음 주에도 쓸 칸 (영광송·교회소식처럼 반복하는 내용). {"영광송":"62장","교회소식":"…"} 형태의 JSON 문자열 */
+	@GetMapping("/keep")
+	public Map<String, Object> keep() {
+		List<String> r = jdbc.queryForList("SELECT value FROM settings WHERE key = ?", String.class, KEEP);
+		return Map.of("keep", r.isEmpty() || r.get(0) == null ? "{}" : r.get(0));
+	}
+
+	@PutMapping("/keep")
+	public Map<String, Object> saveKeep(@RequestBody Map<String, Object> body) {
+		String s = Api.str(body.get("keep"));
+		if (!s.startsWith("{") || s.length() > 50_000) throw ApiException.bad("다음 주에도 쓸 내용을 저장하지 못했습니다.");
+		jdbc.update("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", KEEP, s);
 		return Map.of("ok", true);
 	}
 
